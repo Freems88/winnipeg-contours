@@ -7,7 +7,7 @@ soft bandwidth of about 100 GB/month. GitHub Pages serves byte ranges, so PMTile
 there directly.
 
 1. The workflow `.github/workflows/pages.yml` publishes `site/` (including `site/data/*.pmtiles`)
-   on every push to `main`. Live: https://freems88.github.io/winnipeg-contours/ (once the repo is public and Pages is on)
+   on every push to `main`. Live: https://freems88.github.io/winnipeg-contours/
 2. Settings → Pages → Source is set to *GitHub Actions*.
 3. Set `og:url` and `og:image` in `index.html` to absolute URLs.
 
