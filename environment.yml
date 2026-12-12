@@ -1,0 +1,18 @@
+# Conda-forge environment (works on macOS arm64/x86_64 and Linux).
+#   micromamba create -f environment.yml   (or: conda env create -f environment.yml)
+name: winnipeg-contours
+channels: [conda-forge]
+dependencies:
+  - python=3.12
+  - gdal>=3.9
+  - tippecanoe>=2.60
+  - go-pmtiles>=1.20
+  - rasterio
+  - geopandas
+  - pyogrio
+  - pyproj
+  - shapely>=2
+  - scipy
+  - scikit-image
+  - numpy
+  - matplotlib

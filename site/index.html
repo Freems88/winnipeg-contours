@@ -1,0 +1,860 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Winnipeg contours, every half metre</title>
+<meta name="description" content="A zoomable half-metre contour map of the City of Winnipeg, made from open 2020 lidar data.">
+<meta name="theme-color" content="#f4f1ea">
+<!-- Shareable previews (Bluesky, Mastodon, iMessage…). Set SITE_URL in og:url / og:image when deploying. -->
+<meta property="og:type" content="website">
+<meta property="og:title" content="Winnipeg contours, every half metre">
+<meta property="og:description" content="Winnipeg is flat, but not that flat. Every half metre of elevation in the city, from open lidar, plus what a rising Red River would reach.">
+<meta property="og:image" content="https://freems88.github.io/winnipeg-contours/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:url" content="https://freems88.github.io/winnipeg-contours/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<style>
+  :root { --ink:#3b2412; --paper:#f4f1ea; --accent:#9a3412; }
+  html, body { margin:0; height:100%; background:var(--paper); font:15px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); }
+  #map { position:fixed; inset:0; }
+  .panel { position:absolute; z-index:2; left:max(10px, env(safe-area-inset-left)); top:max(10px, env(safe-area-inset-top));
+           background:rgba(255,255,255,.92); backdrop-filter:blur(6px); border-radius:12px; box-shadow:0 1px 6px rgba(0,0,0,.18);
+           padding:10px 12px; max-width:min(460px, calc(100vw - 80px)); box-sizing:border-box; }
+  .panel h1 { font-size:16px; margin:0 0 8px; font-weight:650; }
+  .row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  .seg { display:inline-flex; border:1px solid #d6cfc4; border-radius:9px; overflow:hidden; }
+  .seg button { border:0; background:#fff; padding:8px 12px; font:inherit; color:var(--ink); min-width:44px; min-height:36px; cursor:pointer; }
+  .seg button + button { border-left:1px solid #d6cfc4; }
+  .seg button[aria-pressed="true"] { background:var(--accent); color:#fff; }
+  /* One "Layers" button holds every optional layer, so the panel stays clean. */
+  .layers-btn { display:inline-flex; align-items:center; gap:6px; border:1px solid #d6cfc4; border-radius:9px; background:#fff;
+                padding:7px 11px; min-height:38px; font:inherit; color:var(--ink); cursor:pointer; }
+  .layers-btn svg { width:18px; height:18px; flex:none; }
+  .layers-btn .chev { width:12px; height:12px; transition:transform .15s; opacity:.6; }
+  .layers-btn[aria-expanded="true"] { border-color:var(--accent); }
+  .layers-btn[aria-expanded="true"] .chev { transform:rotate(180deg); }
+  .layers-btn .badge { background:var(--accent); color:#fff; border-radius:999px; min-width:18px; height:18px; padding:0 5px;
+                       font-size:12px; font-weight:650; line-height:18px; text-align:center; box-sizing:border-box; }
+  .layers-menu { margin-top:8px; border-top:1px solid #e7e1d7; padding-top:2px; }
+  .layer-row { display:flex; align-items:center; gap:10px; padding:7px 2px; min-height:40px; cursor:pointer; user-select:none;
+               -webkit-tap-highlight-color:transparent; }
+  .layer-row + .layer-row { border-top:1px solid #f0ebe3; }
+  .layer-row .txt { flex:1; min-width:0; }
+  .layer-row small { display:block; font-size:12px; color:#7a6a5a; }
+  .sw { flex:none; width:30px; height:22px; border-radius:6px; border:1px solid #e0d9ce; background:#fbfaf7 center/contain no-repeat; }
+  .sw-hs { background-image:linear-gradient(135deg,#fff 0%,#d9d3c9 45%,#a99f91 55%,#efebe4 100%); }
+  .sw-bike { background-image:linear-gradient(90deg,#1a9850 0 20%,#91cf60 20% 40%,#f2c94c 40% 60%,#f2994a 60% 80%,#c0392b 80%);
+             background-size:100% 5px; background-position:center; }
+  [hidden] { display:none !important; }
+  .ex-row + .layer-row { border-top:1px solid #f0ebe3; }
+  .sw-3d { background-image:linear-gradient(160deg,#f4f1ea 0 35%,#c9b8a3 35% 48%,#8a6a4c 48% 62%,#e8e0d4 62%); }
+  .ex-row { display:flex; align-items:center; gap:8px; padding:0 2px 8px 42px; font-size:13px; color:#6b5a4a; }
+  .ex-row .seg button { padding:5px 10px; min-height:32px; min-width:40px; }
+  /* The compass (reset north and tilt) only matters in 3D. */
+  body:not(.terrain-on) .maplibregl-ctrl-compass { display:none; }
+  .sw-flood { background-image:linear-gradient(180deg,#f4f1ea 0 40%,#6fa8dc 40% 70%,#1f5fae 70%); }
+  .flood-row { padding:0 2px 8px 42px; font-size:13px; color:#6b5a4a; }
+  .flood-row input[type=range] { width:100%; accent-color:#1f5fae; margin:6px 0 4px; }
+  .flood-row .lvl { font-weight:650; color:var(--ink); }
+  .flood-row .seg button { padding:4px 8px; min-height:30px; min-width:0; font-size:13px; }
+  /* Switches instead of tick boxes */
+  .layer-row input { appearance:none; -webkit-appearance:none; flex:none; margin:0; width:40px; height:24px; border-radius:999px;
+                     background:#d6cfc4; position:relative; cursor:pointer; transition:background .15s; }
+  .layer-row input::after { content:""; position:absolute; top:2px; left:2px; width:20px; height:20px; border-radius:50%;
+                            background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.25); transition:transform .15s; }
+  .layer-row input:checked { background:var(--accent); }
+  .layer-row input:checked::after { transform:translateX(16px); }
+  .layer-row input:focus-visible, .layers-btn:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  #readout { position:absolute; z-index:2; left:50%; transform:translateX(-50%);
+             bottom:max(34px, calc(env(safe-area-inset-bottom) + 28px));
+             background:rgba(59,36,18,.92); color:#fff; border-radius:999px; padding:8px 16px; font-weight:600;
+             pointer-events:none; opacity:0; transition:opacity .15s; max-width:calc(100vw - 32px); box-sizing:border-box; text-align:center; width:max-content; }
+  #readout.on { opacity:1; }
+  #legend, .legend { margin-top:8px; font-size:12.5px; }
+  #legend .lg-title, .legend .lg-title { color:#6b5a4a; margin-bottom:4px; }
+  #legend .lg-row, .legend .lg-row { display:flex; flex-wrap:wrap; gap:4px 10px; }
+  #legend em { font-style:normal; }
+  #legend i, .legend i { display:inline-block; width:18px; height:5px; border-radius:3px; margin-right:5px; vertical-align:middle; }
+  .legend i.dash { height:3px; border-radius:0; background:repeating-linear-gradient(90deg,#1f5fae 0 6px,transparent 6px 9px); }
+  .legend i.dot { height:3px; border-radius:0; background:repeating-linear-gradient(90deg,#4a7fa8 0 2px,transparent 2px 5px); }
+  #hint { font-size:12.5px; color:#6b5a4a; margin-top:6px; }
+  .maplibregl-ctrl-attrib { font-size:11px; }
+  /* Screen reader only: read aloud, never drawn. */
+  .sr-only { position:absolute !important; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
+  /* Skip link: invisible until a keyboard user tabs to it. */
+  .skip { position:absolute; z-index:10; left:12px; top:-60px; background:var(--ink); color:#fff; padding:10px 14px; border-radius:9px;
+          font-weight:600; text-decoration:none; }
+  .skip:focus { top:max(10px, env(safe-area-inset-top)); outline:2px solid #fff; outline-offset:-4px; }
+  .title-row { display:flex; align-items:flex-start; gap:10px; justify-content:space-between; margin:-3px -4px 6px 0; }
+  .title-row h1 { margin:3px 0 0; }
+  .icon-btn { display:inline-flex; align-items:center; justify-content:center; flex:none; border:1px solid transparent; border-radius:8px; background:none;
+              width:34px; height:32px; padding:0; color:var(--ink); cursor:pointer; }
+  .icon-btn:hover { background:#f4ece2; }
+  .icon-btn svg { width:18px; height:18px; }
+  .icon-btn[aria-expanded="true"] { border-color:#d6cfc4; background:#f4ece2; }
+  .seg button:focus-visible, .icon-btn:focus-visible, .search-box input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .seg button:focus-visible { outline-offset:-3px; }
+  .search-box { margin-top:8px; position:relative; }
+  .search-box input { width:100%; box-sizing:border-box; border:1px solid #d6cfc4; border-radius:9px; padding:8px 10px; font:inherit;
+                      font-size:16px; color:var(--ink); background:#fff; }
+  .search-box ul { list-style:none; margin:4px 0 0; padding:0; border:1px solid #e7e1d7; border-radius:9px; background:#fff; overflow:hidden; }
+  .search-box li { padding:9px 10px; cursor:pointer; min-height:22px; }
+  .search-box li + li { border-top:1px solid #f0ebe3; }
+  .search-box li small { color:#6b5a4a; margin-left:6px; }
+  .search-box li[aria-selected="true"], .search-box li:hover { background:#f4ece2; }
+  .search-box li.none { cursor:default; color:#6b5a4a; background:none; }
+  .pin { width:16px; height:16px; border-radius:50%; background:var(--accent); border:3px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); }
+  /* Crosshair: shown while the map has keyboard focus; the readout describes this spot. */
+  #crosshair { position:fixed; z-index:1; left:50%; top:50%; width:28px; height:28px; margin:-14px 0 0 -14px; pointer-events:none; display:none; }
+  body.kbd-map #crosshair { display:block; }
+  .maplibregl-canvas:focus-visible { outline:3px solid var(--accent); outline-offset:-3px; }
+  @media (max-width:520px) { #fl-legend { font-size:11.5px; line-height:1.3; } .flood-row { padding-left:2px; } #legend .lg-title, #legend em, .legend .lg-title { display:none; } #legend .lg-row, .legend .lg-row { gap:4px 8px; } #readout { bottom:max(64px, calc(env(safe-area-inset-bottom) + 58px)); } .panel h1 { font-size:15px; } .seg button { padding:7px 10px; } .layer-row small { display:none; } #hint { display:none; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#search-input" id="skip-search">Find a place and hear its height</a>
+<main>
+<svg id="crosshair" viewBox="0 0 28 28" aria-hidden="true"><g stroke="#fff" stroke-width="4" stroke-linecap="round"><path d="M14 2v8M14 18v8M2 14h8M18 14h8"/></g><g stroke="#9a3412" stroke-width="2" stroke-linecap="round"><path d="M14 2v8M14 18v8M2 14h8M18 14h8"/></g></svg>
+
+<section class="panel" aria-labelledby="title">
+  <div class="title-row">
+  <h1 id="title">Winnipeg contours, every half metre</h1>
+  <button type="button" class="icon-btn" id="search-btn" aria-expanded="false" aria-controls="search-box" aria-label="Find a place" title="Find a place">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>
+  </button>
+  </div>
+  <p class="sr-only">This map shows the height of the ground across Winnipeg as contour lines. To hear the height of a place, use the
+    Find a place button and type an address or a neighbourhood name. You can also move into the map
+    and pan with the arrow keys: after each move, the height at the centre of the map is read out.</p>
+  <div class="row">
+    <div class="seg" role="group" aria-label="Contour interval">
+      <button type="button" data-int="0.5" aria-pressed="true">½ m</button>
+      <button type="button" data-int="1" aria-pressed="false">1 m</button>
+      <button type="button" data-int="5" aria-pressed="false">5 m</button>
+    </div>
+    <button type="button" class="layers-btn" id="layers-btn" aria-expanded="false" aria-controls="layers-menu" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2.5 8 12 13l9.5-5L12 3Z"/><path d="m2.5 12 9.5 5 9.5-5"/><path d="m2.5 16 9.5 5 9.5-5"/></svg>
+      Layers<span class="badge" id="layers-count" hidden></span>
+      <svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m2.5 4.5 3.5 3.5 3.5-3.5"/></svg>
+    </button>
+  </div>
+  <div id="search-box" class="search-box" role="search" aria-label="Find a place" hidden>
+    <label for="search-input" class="sr-only">Address or neighbourhood</label>
+    <input id="search-input" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-results"
+           aria-describedby="search-help" placeholder="Address or neighbourhood" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+    <span id="search-help" class="sr-only">For example 510 Main St, or Wolseley. Use the up and down arrows to pick a result, then Enter.</span>
+    <ul id="search-results" role="listbox" aria-label="Places found" hidden></ul>
+  </div>
+  <div id="layers-menu" class="layers-menu" role="group" aria-label="Map layers" hidden>
+    <label class="layer-row" id="hs-wrap" hidden><span class="sw sw-hs" aria-hidden="true"></span><span class="txt">Hillshade<small>Shaded relief under the lines</small></span><input type="checkbox" role="switch" id="hs" checked></label>
+    <label class="layer-row" id="bike-wrap" hidden><span class="sw sw-bike" aria-hidden="true"></span><span class="txt">Bike route steepness<small>City cycling network, coloured by grade</small></span><input type="checkbox" role="switch" id="bike"></label>
+    <label class="layer-row" id="terrain-wrap" hidden><span class="sw sw-3d" aria-hidden="true"></span><span class="txt">3D terrain<small>Tilted view, hills exaggerated</small></span><input type="checkbox" role="switch" id="terrain"></label>
+    <div class="ex-row" id="ex-row" hidden>Height
+      <div class="seg" role="group" aria-label="Height exaggeration">
+        <button type="button" data-ex="5" aria-pressed="false">5×</button>
+        <button type="button" data-ex="10" aria-pressed="true">10×</button>
+        <button type="button" data-ex="20" aria-pressed="false">20×</button>
+      </div>
+    </div>
+    <label class="layer-row" id="flood-wrap" hidden><span class="sw sw-flood" aria-hidden="true"></span><span class="txt">Red River flood<small>What a rising river could reach</small></span><input type="checkbox" role="switch" id="flood"></label>
+    <div class="flood-row" id="flood-row" hidden>
+      <label for="flood-level">River rise: <span class="lvl" id="flood-lvl"></span></label>
+      <input type="range" id="flood-level" min="0" max="11" step="0.1" value="7.1" aria-describedby="flood-note">
+      <div class="seg" role="group" aria-label="Past floods">
+        <button type="button" data-rise="6.5" title="22.6 ft at James Ave">2009</button>
+        <button type="button" data-rise="7.1" title="24.5 ft at James Ave">1997</button>
+        <button type="button" data-rise="8.9" title="30.3 ft at James Ave, before the Floodway">1950</button>
+        <button type="button" data-rise="10.9" title="About 37 ft at James Ave">1826</button>
+      </div>
+    </div>
+  </div>
+  <div id="legend" hidden aria-label="Bike route steepness legend">
+    <div class="lg-title">Average grade of each ~50 m of the City cycling network</div>
+    <div class="lg-row">
+      <span><i style="background:#1a9850"></i>0–2%<em> flat</em></span>
+      <span><i style="background:#91cf60"></i>2–4%<em> gentle</em></span>
+      <span><i style="background:#f2c94c"></i>4–6%<em> moderate</em></span>
+      <span><i style="background:#f2994a"></i>6–9%<em> steep</em></span>
+      <span><i style="background:#c0392b"></i>9%+<em> very steep</em></span>
+    </div>
+  </div>
+  <div id="fl-legend" class="legend" hidden>
+    <div id="flood-note">Blue: where water could reach if the Red rose this far above its November 2020 level and backed up the Assiniboine. Dikes count; the Floodway, sewers and pumps don’t. A picture of the terrain, not a flood forecast. Years are spring crests at James Avenue.</div>
+  </div>
+  <div id="hint" aria-hidden="true">Hover or tap to read the nearest contour or a bike route's grade. Zoom in for half-metre lines.</div>
+</section>
+<div id="map"></div>
+<div id="readout"></div>
+<!-- Everything a screen reader should hear on its own (heights, search results) is written here. -->
+<div id="sr-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+</main>
+
+<script src="vendor/pmtiles.js"></script>
+<script type="module">
+import * as maplibregl from "./vendor/maplibre-gl.mjs";
+
+// ---- Configuration -------------------------------------------------------
+// Where the tiles live. Same folder by default (GitHub Pages); set to your
+// R2 public URL, e.g. "https://tiles.example.com/", to serve from Cloudflare.
+const DATA_BASE = new URL("data/", location.href).href;
+const CONTOURS = DATA_BASE + "contours.pmtiles";
+const HILLSHADE = DATA_BASE + "hillshade.pmtiles";   // optional; hidden if missing
+const BIKE = DATA_BASE + "bike_grades.pmtiles";       // optional; hidden if missing
+const FLOOD = DATA_BASE + "flood.pmtiles";            // optional flood layer; only fetched when switched on
+const TERRAIN = DATA_BASE + "terrain.pmtiles";        // optional 3D terrain; only fetched when switched on
+// Set to true if you deploy the z/x/y directory export instead of PMTiles.
+const ZXY = false;
+const BASEMAP = "https://tiles.openfreemap.org/styles/positron";
+const HOME = { center: [-97.14, 49.885], zoom: 11 };
+// ---------------------------------------------------------------------------
+
+const protocol = new pmtiles.Protocol({ metadata: true });
+maplibregl.addProtocol("pmtiles", protocol.tile);
+
+// Fall back to a plain background if the basemap can't be reached.
+let style;
+try { const r = await fetch(BASEMAP); if (!r.ok) throw new Error(r.status); style = await r.json(); }
+catch (e) {
+  console.warn("Basemap unavailable, using plain background:", e.message);
+  style = { version: 8, glyphs: "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf", sources: {},
+            layers: [{ id: "bg", type: "background", paint: { "background-color": "#f4f1ea" } }] };
+}
+const map = new maplibregl.Map({
+  container: "map",
+  style,
+  ...HOME,
+  minZoom: 9, maxZoom: 19,
+  maxBounds: [[-97.9, 49.55], [-96.5, 50.25]],
+  maxPitch: 75,
+  hash: "map",                       // #map=zoom/lat/lng for shareable links
+  attributionControl: { compact: true, customAttribution:
+    'Elevation: <a href="https://open.canada.ca/data/en/dataset/957782bf-847c-4644-a757-e383c0057995">NRCan HRDEM</a> (2020 lidar), ' +
+    '<a href="https://open.canada.ca/en/open-government-licence-canada">OGL–Canada</a> · ' +
+    'Boundary, bike routes, addresses &amp; river levels: <a href="https://data.winnipeg.ca/">City of Winnipeg</a>, ' +
+    '<a href="https://data.winnipeg.ca/open-data-licence">OGL–Winnipeg</a>' },
+});
+map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
+const geolocate = new maplibregl.GeolocateControl({ trackUserLocation: false });
+map.addControl(geolocate, "top-right");
+map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
+
+const BROWN = "#8a3b12";
+const params = new URLSearchParams(location.search);
+let ready = false;   // don't rewrite the URL until the starting state is applied
+const LINE_LAYERS = ["c05", "c1", "c5"];
+
+function muteBasemap() {
+  // Fade the basemap so contours carry the map.
+  for (const l of map.getStyle().layers) {
+    const id = l.id;
+    try {
+      if (l.type === "fill") map.setPaintProperty(id, "fill-opacity", 0.55);
+      if (l.type === "line") map.setPaintProperty(id, "line-opacity", 0.45);
+      if (l.type === "symbol") { map.setPaintProperty(id, "text-opacity", 0.7); map.setPaintProperty(id, "icon-opacity", 0.5); }
+    } catch (e) { /* some layers use expressions we leave alone */ }
+  }
+}
+
+map.on("load", async () => {
+  muteBasemap();
+  // Start with the attribution collapsed to its (i) button on small screens.
+  if (innerWidth < 700) document.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
+  const firstSymbol = map.getStyle().layers.find(l => l.type === "symbol")?.id;
+
+  map.addSource("contours", ZXY
+    ? { type: "vector", tiles: [DATA_BASE + "contours/{z}/{x}/{y}.pbf"], minzoom: 10, maxzoom: 16 }
+    : { type: "vector", url: "pmtiles://" + CONTOURS });
+
+  // Hillshade (only if the file exists)
+  try {
+    const hs = new pmtiles.PMTiles(HILLSHADE);
+    await hs.getHeader();
+    protocol.add(hs);
+    map.addSource("hillshade", { type: "raster", url: "pmtiles://" + HILLSHADE, tileSize: 256 });
+    map.addLayer({ id: "hillshade", type: "raster", source: "hillshade",
+      paint: { "raster-opacity": ["interpolate", ["linear"], ["zoom"], 10, 0.45, 16, 0.3], "raster-contrast": 0.1 } }, firstSymbol);
+    showLayerRow("hs-wrap");
+  } catch (e) { console.info("No hillshade layer:", e.message); }
+
+  const w = (a, b, c) => ["interpolate", ["exponential", 1.6], ["zoom"], 12, a, 15, b, 18, c];
+  map.addLayer({ id: "c05", type: "line", source: "contours", "source-layer": "contours", minzoom: 13.5,
+    filter: ["==", ["get", "is_1m"], 0],
+    layout: { "line-join": "round", "line-cap": "round" },
+    paint: { "line-color": BROWN, "line-width": w(0.3, 0.45, 1),
+             "line-opacity": ["interpolate", ["linear"], ["zoom"], 13.5, 0, 14.2, 0.5] } }, firstSymbol);
+  map.addLayer({ id: "c1", type: "line", source: "contours", "source-layer": "contours", minzoom: 11.5,
+    filter: ["all", ["==", ["get", "is_1m"], 1], ["==", ["get", "is_5m"], 0]],
+    layout: { "line-join": "round", "line-cap": "round" },
+    paint: { "line-color": BROWN, "line-width": w(0.5, 0.8, 1.5),
+             "line-opacity": ["interpolate", ["linear"], ["zoom"], 11.5, 0, 12.2, 0.75] } }, firstSymbol);
+  map.addLayer({ id: "c5", type: "line", source: "contours", "source-layer": "contours",
+    filter: ["==", ["get", "is_5m"], 1],
+    layout: { "line-join": "round", "line-cap": "round" },
+    paint: { "line-color": "#6b2a0a", "line-width": w(0.9, 1.5, 2.6), "line-opacity": 0.9 } }, firstSymbol);
+  map.addLayer({ id: "c-hi", type: "line", source: "contours", "source-layer": "contours",
+    filter: ["==", ["get", "elev"], -9999],
+    paint: { "line-color": "#e4572e", "line-width": w(1.5, 2.5, 4), "line-opacity": 0.9 } });
+  map.addLayer({ id: "c5-label", type: "symbol", source: "contours", "source-layer": "contours", minzoom: 12,
+    filter: ["==", ["get", "is_5m"], 1],
+    layout: { "symbol-placement": "line", "symbol-spacing": 320, "text-field": ["concat", ["to-string", ["get", "elev"]], " m"],
+              "text-font": ["Noto Sans Regular"], "text-size": ["interpolate", ["linear"], ["zoom"], 12, 10, 17, 13],
+              "text-max-angle": 30, "text-padding": 4 },
+    paint: { "text-color": "#5a240a", "text-halo-color": "rgba(255,255,255,0.9)", "text-halo-width": 1.6 } });
+  map.addLayer({ id: "c1-label", type: "symbol", source: "contours", "source-layer": "contours", minzoom: 15.5,
+    filter: ["all", ["==", ["get", "is_1m"], 1], ["==", ["get", "is_5m"], 0]],
+    layout: { "symbol-placement": "line", "symbol-spacing": 400, "text-field": ["concat", ["to-string", ["get", "elev"]], " m"],
+              "text-font": ["Noto Sans Regular"], "text-size": 11, "text-max-angle": 30 },
+    paint: { "text-color": "#7a3510", "text-halo-color": "rgba(255,255,255,0.9)", "text-halo-width": 1.4 } });
+
+  // Red River flood: the row shows if the file exists; tiles load only when it's on.
+  try {
+    const r = await fetch(FLOOD, { method: "HEAD" });
+    if (!r.ok) throw new Error(r.status);
+    showLayerRow("flood-wrap");
+    const lv = Number(params.get("flood"));
+    if (params.has("flood")) { document.getElementById("flood").checked = true; setFlood(true, lv >= 0 && lv <= 11 ? lv : 7.1); }
+  } catch (e) { console.info("No flood layer:", e.message); }
+
+  // Bike routes coloured by grade (only if the file exists)
+  try {
+    const bk = new pmtiles.PMTiles(BIKE);
+    await bk.getHeader();
+    protocol.add(bk);
+    map.addSource("bike", { type: "vector", url: "pmtiles://" + BIKE });
+    const bw = ["interpolate", ["exponential", 1.5], ["zoom"], 11, 1.6, 14, 3.2, 17, 7];
+    map.addLayer({ id: "bike-casing", type: "line", source: "bike", "source-layer": "bike",
+      layout: { visibility: "none", "line-join": "round", "line-cap": "round" },
+      paint: { "line-color": "#fff", "line-width": ["interpolate", ["exponential", 1.5], ["zoom"], 11, 3.6, 14, 5.4, 17, 9.5], "line-opacity": 0.95 } }, "c-hi");
+    map.addLayer({ id: "bike", type: "line", source: "bike", "source-layer": "bike",
+      layout: { visibility: "none", "line-join": "round", "line-cap": "round" },
+      paint: { "line-width": bw, "line-color": ["step", ["get", "grade"],
+        "#1a9850", 2, "#91cf60", 4, "#f2c94c", 6, "#f2994a", 9, "#c0392b"] } }, "c-hi");
+    showLayerRow("bike-wrap");
+    if (params.get("bike") === "1") { document.getElementById("bike").checked = true; setBike(true); }
+  } catch (e) { console.info("No bike layer:", e.message); }
+
+  // 3D terrain: the row shows if the file exists; tiles load only when it's on.
+  try {
+    const r = await fetch(TERRAIN, { method: "HEAD" });
+    if (!r.ok) throw new Error(r.status);
+    showLayerRow("terrain-wrap");
+    const ex = Number(params.get("3d"));
+    if (ex) { document.getElementById("terrain").checked = true; await setTerrain(true, EXAGGERATIONS.includes(ex) ? ex : 10, false); }
+  } catch (e) { console.info("No 3D terrain:", e.message); }
+
+  if (params.get("hs") === "0" && map.getLayer("hillshade")) { document.getElementById("hs").checked = false; setHillshade(false); }
+  setInterval_(Number(params.get("int")) || 0.5);
+  ready = true;
+  updateLayersBadge();
+});
+
+function setBike(on) {
+  if (!map.getLayer("bike")) return;
+  for (const id of ["bike", "bike-casing"]) map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
+  document.getElementById("legend").hidden = !on;
+  // Let the routes lead: fade contours while the bike layer is on.
+  map.setPaintProperty("c5", "line-opacity", on ? 0.45 : 0.9);
+  map.setPaintProperty("c1", "line-opacity", on ? 0.35 : ["interpolate", ["linear"], ["zoom"], 11.5, 0, 12.2, 0.75]);
+  map.setPaintProperty("c05", "line-opacity", on ? 0.25 : ["interpolate", ["linear"], ["zoom"], 13.5, 0, 14.2, 0.5]);
+}
+document.getElementById("bike").addEventListener("change", e => { setBike(e.target.checked); layersChanged(); });
+
+// ---- Red River flood ---------------------------------------------------------
+// flood.pmtiles stores, for every spot, how far the rivers must rise above their
+// November 2020 level (about 1 ft at James Avenue) before water can reach it over
+// the ground. A color-relief layer shades everything at or below the chosen rise.
+const JAMES_FT_2020 = 1.2;                 // James Avenue gauge on the lidar day
+let floodRise = 7.1;
+const ftJames = m => Math.round(JAMES_FT_2020 + m * 3.2808);
+function floodColor(m) {
+  const lvl = Math.max(m, 0.01);
+  return ["interpolate", ["linear"], ["elevation"],
+    0, "rgba(22,78,160,0.75)", lvl, "rgba(70,140,220,0.5)", lvl + 0.01, "rgba(0,0,0,0)", 60, "rgba(0,0,0,0)"];
+}
+function setFlood(on, m = floodRise) {
+  floodRise = m;
+  document.getElementById("flood-row").hidden = !on;
+  document.getElementById("fl-legend").hidden = !on;
+  const slider = document.getElementById("flood-level");
+  slider.value = m;
+  const words = `${m.toFixed(2).replace(/\.?0+$/, "")} m (about ${ftJames(m)} ft at James Ave)`;
+  document.getElementById("flood-lvl").textContent = words;
+  slider.setAttribute("aria-valuetext", words);
+  document.querySelectorAll("[data-rise]").forEach(b => b.setAttribute("aria-pressed", String(Number(b.dataset.rise) === m)));
+  if (on && !map.getSource("flood")) {
+    protocol.add(new pmtiles.PMTiles(FLOOD));
+    map.addSource("flood", { type: "raster-dem", url: "pmtiles://" + FLOOD, tileSize: 512, encoding: "mapbox" });
+    map.addLayer({ id: "flood", type: "color-relief", source: "flood", paint: { "color-relief-color": floodColor(m) } }, "c5");
+  }
+  if (map.getLayer("flood")) {
+    map.setLayoutProperty("flood", "visibility", on ? "visible" : "none");
+    map.setPaintProperty("flood", "color-relief-color", floodColor(m));
+  }
+}
+document.getElementById("flood").addEventListener("change", e => { setFlood(e.target.checked); layersChanged(); });
+document.getElementById("flood-level").addEventListener("input", e => { setFlood(true, Number(e.target.value)); syncURL(); });
+document.querySelectorAll("[data-rise]").forEach(b => b.addEventListener("click", () => { setFlood(true, Number(b.dataset.rise)); syncURL(); }));
+
+// ---- 3D terrain ------------------------------------------------------------
+// Winnipeg is very flat (about 15 m from the rivers to the highest streets, 35 m
+// to the top of Garbage Hill), so the heights are exaggerated a lot. The tiles
+// store height above 220 m, just under the rivers.
+const EXAGGERATIONS = [5, 10, 20];
+let exaggeration = 10;
+async function setTerrain(on, ex = exaggeration, animate = true) {
+  exaggeration = ex;
+  document.querySelectorAll("[data-ex]").forEach(b => b.setAttribute("aria-pressed", String(Number(b.dataset.ex) === ex)));
+  document.getElementById("ex-row").hidden = !on;
+  document.body.classList.toggle("terrain-on", on);
+  if (on) {
+    if (!map.getSource("terrain")) {
+      protocol.add(terrainPM());
+      map.addSource("terrain", { type: "raster-dem", url: "pmtiles://" + TERRAIN, tileSize: 512, encoding: "mapbox" });
+    }
+    map.setTerrain({ source: "terrain", exaggeration: ex });
+    if (animate && map.getPitch() < 30) map.easeTo({ pitch: 60, duration: 900 });
+  } else {
+    map.setTerrain(null);
+    if (animate) map.easeTo({ pitch: 0, bearing: 0, duration: 700 });
+  }
+}
+document.getElementById("terrain").addEventListener("change", async e => { await setTerrain(e.target.checked); layersChanged(); });
+document.querySelectorAll("[data-ex]").forEach(b => b.addEventListener("click", () => {
+  setTerrain(true, Number(b.dataset.ex), false); syncURL();
+}));
+
+// ---- Interval toggle -----------------------------------------------------
+function setInterval_(n) {
+  if (![0.5, 1, 5].includes(n)) n = 0.5;
+  for (const b of document.querySelectorAll("[data-int]")) b.setAttribute("aria-pressed", String(Number(b.dataset.int) === n));
+  if (!map.getLayer("c1")) return;
+  map.setLayoutProperty("c05", "visibility", n === 0.5 ? "visible" : "none");
+  map.setLayoutProperty("c1", "visibility", n <= 1 ? "visible" : "none");
+  map.setLayoutProperty("c1-label", "visibility", n <= 1 ? "visible" : "none");
+  current = n;
+  syncURL();
+}
+let current = 0.5;
+document.querySelectorAll("[data-int]").forEach(b => b.addEventListener("click", () => setInterval_(Number(b.dataset.int))));
+function setHillshade(on) {
+  if (map.getLayer("hillshade")) map.setLayoutProperty("hillshade", "visibility", on ? "visible" : "none");
+}
+document.getElementById("hs").addEventListener("change", e => { setHillshade(e.target.checked); layersChanged(); });
+
+// ---- Layers menu ---------------------------------------------------------
+const layersBtn = document.getElementById("layers-btn");
+const layersMenu = document.getElementById("layers-menu");
+function showLayerRow(id) { document.getElementById(id).hidden = false; layersBtn.hidden = false; }
+function openLayers(open) { layersMenu.hidden = !open; layersBtn.setAttribute("aria-expanded", String(open)); }
+layersBtn.addEventListener("click", () => openLayers(layersMenu.hidden));
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !layersMenu.hidden) { openLayers(false); layersBtn.focus(); } });
+// Tapping or dragging the map tucks the menus away so the map stays clear.
+map.on("click", () => { openLayers(false); if (!searchInput.value) openSearch(false); else closeResults(); });
+map.on("dragstart", () => openLayers(false));
+function updateLayersBadge() {
+  // Count the extra layers that are switched on (hillshade is on by default, so it doesn't count).
+  const n = ["terrain", "bike", "flood"].filter(id => !document.getElementById(id + "-wrap").hidden && document.getElementById(id).checked).length;
+  const badge = document.getElementById("layers-count");
+  badge.textContent = n; badge.hidden = n === 0;
+  layersBtn.setAttribute("aria-label", n ? `Layers, ${n} on` : "Layers");
+}
+function layersChanged() { updateLayersBadge(); syncURL(); }
+// Keep ?int= ?bike= ?flood= ?3d= ?hs= in the address bar so a copied link opens the same view.
+function syncURL() {
+  if (!ready) return;
+  const q = new URLSearchParams(location.search);
+  const set = (k, v) => v == null ? q.delete(k) : q.set(k, v);
+  set("int", current === 0.5 ? null : current);
+  set("bike", document.getElementById("bike").checked ? 1 : null);
+  set("flood", document.getElementById("flood").checked ? floodRise : null);
+  set("3d", document.getElementById("terrain").checked ? exaggeration : null);
+  set("hs", map.getLayer("hillshade") && !document.getElementById("hs").checked ? 0 : null);
+  const qs = q.toString();
+  history.replaceState(history.state, "", location.pathname + (qs ? "?" + qs : "") + location.hash);
+}
+
+// ---- Nearest contour readout --------------------------------------------
+const readout = document.getElementById("readout");
+function segDist(p, a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+  let t = l2 ? ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2 : 0;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+function nearest(point, radius) {
+  const layers = LINE_LAYERS.filter(id => map.getLayer(id) && map.getLayoutProperty(id, "visibility") !== "none");
+  const feats = map.queryRenderedFeatures([[point.x - radius, point.y - radius], [point.x + radius, point.y + radius]], { layers });
+  let best = null, bestD = Infinity;
+  for (const f of feats) {
+    const lines = f.geometry.type === "LineString" ? [f.geometry.coordinates] : f.geometry.coordinates;
+    for (const line of lines) {
+      let prev = map.project(line[0]);
+      for (let i = 1; i < line.length; i++) {
+        const cur = map.project(line[i]);
+        const d = segDist(point, prev, cur);
+        if (d < bestD) { bestD = d; best = f; }
+        prev = cur;
+      }
+    }
+  }
+  return best;
+}
+function bikeAt(point, radius) {
+  if (!map.getLayer("bike") || map.getLayoutProperty("bike", "visibility") === "none") return null;
+  const r = Math.min(radius, 14);
+  return map.queryRenderedFeatures([[point.x - r, point.y - r], [point.x + r, point.y + r]], { layers: ["bike"] })[0] || null;
+}
+function show(e, radius) {
+  const b = bikeAt(e.point, radius);
+  if (b) {
+    const p = b.properties;
+    readout.textContent = `${p.name || "Bike route"}: ${p.grade.toFixed(1)}% avg, max ${p.max_grade.toFixed(0)}%` + (p.bridge ? " (bridge)" : "");
+    readout.classList.add("on");
+    map.setFilter("c-hi", ["==", ["get", "elev"], -9999]);
+    return;
+  }
+  const f = nearest(e.point, radius);
+  if (!f) { readout.classList.remove("on"); map.setFilter("c-hi", ["==", ["get", "elev"], -9999]); return; }
+  const z = f.properties.elev;
+  readout.textContent = `Nearest contour: ${z} m above sea level`;
+  readout.classList.add("on");
+  map.setFilter("c-hi", ["==", ["get", "elev"], z]);
+}
+let raf = 0;
+map.on("mousemove", e => { if (e.originalEvent.pointerType === "touch") return; cancelAnimationFrame(raf); raf = requestAnimationFrame(() => show(e, 30)); });
+map.on("mouseout", () => { readout.classList.remove("on"); map.getLayer("c-hi") && map.setFilter("c-hi", ["==", ["get", "elev"], -9999]); });
+// A tap or click also tells screen readers what the readout says.
+map.on("click", e => { show(e, 44); if (readout.classList.contains("on")) say(readout.textContent.replace(/ m\b/g, " metres")); });
+
+// ---- Height at a point -------------------------------------------------------
+// Reads the 3D terrain tiles directly (one ~60 KB tile per area, cached), so a
+// screen reader can be told the height anywhere, even with 3D switched off.
+let _terrainPM = null;
+function terrainPM() { return _terrainPM ||= new pmtiles.PMTiles(TERRAIN); }
+const BASE_M = 220;                        // the tiles store height above this
+const DEM_Z = 13, DEM_T = 512;
+const demTiles = new Map();
+function demTile(x, y) {
+  const k = x + "/" + y;
+  if (!demTiles.has(k)) demTiles.set(k, (async () => {
+    const t = await terrainPM().getZxy(DEM_Z, x, y);
+    if (!t) return null;                   // no tile: outside the city, height 0
+    const bmp = await createImageBitmap(new Blob([t.data], { type: "image/webp" }),
+                                        { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+    const c = document.createElement("canvas"); c.width = c.height = DEM_T;
+    const g = c.getContext("2d", { willReadFrequently: true });
+    g.drawImage(bmp, 0, 0);
+    return g.getImageData(0, 0, DEM_T, DEM_T).data;
+  })().catch(e => { demTiles.delete(k); throw e; }));
+  return demTiles.get(k);
+}
+async function demPx(px, py) {
+  const tx = Math.floor(px / DEM_T), ty = Math.floor(py / DEM_T);
+  const d = await demTile(tx, ty);
+  if (!d) return 0;
+  const i = ((Math.floor(py) - ty * DEM_T) * DEM_T + (Math.floor(px) - tx * DEM_T)) * 4;
+  return (d[i] * 65536 + d[i + 1] * 256 + d[i + 2]) * 0.1 - 10000;
+}
+function worldPx(lng, lat) {
+  const n = DEM_T * 2 ** DEM_Z, s = Math.sin(lat * Math.PI / 180);
+  return [(lng + 180) / 360 * n, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n];
+}
+// Height above BASE_M at lng/lat, bilinear between pixel centres.
+async function heightAt(lng, lat) {
+  const [x, y] = worldPx(lng, lat).map(v => v - 0.5);
+  const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
+  const [a, b, c, d] = await Promise.all([demPx(x0, y0), demPx(x0 + 1, y0), demPx(x0, y0 + 1), demPx(x0 + 1, y0 + 1)]);
+  return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+}
+// Which way the ground falls, from heights 40 m either side.
+const DIRS = ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"];
+async function slopeAt(lng, lat) {
+  const m = 40, dLat = m / 111320, dLng = m / (111320 * Math.cos(lat * Math.PI / 180));
+  const [n, s, e, w] = await Promise.all([heightAt(lng, lat + dLat), heightAt(lng, lat - dLat), heightAt(lng + dLng, lat), heightAt(lng - dLng, lat)]);
+  const gx = (e - w) / (2 * m), gy = (n - s) / (2 * m), grade = Math.hypot(gx, gy) * 100;
+  const down = (Math.atan2(-gx, -gy) * 180 / Math.PI + 360) % 360;   // compass bearing of the downhill direction
+  return { grade, down: DIRS[Math.round(down / 45) % 8] };
+}
+let cityPromise = null;
+async function inCity(lng, lat) {
+  let city;
+  try { city = await (cityPromise ||= fetch(SEARCH + "city.json").then(r => r.json())); }
+  catch (e) { cityPromise = null; return true; }
+  const [ox, oy] = city.origin, k = city.scale, x = (lng - ox) * k, y = (lat - oy) * k;
+  let inside = false;
+  for (const r of city.rings)
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++)
+      if ((r[i][1] > y) !== (r[j][1] > y) && x < (r[j][0] - r[i][0]) * (y - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) inside = !inside;
+  return inside;
+}
+// Plain-language height: "about 232 metres above sea level, 10 metres above the river".
+async function heightWords(ll, short = false) {
+  if (!(await inCity(ll.lng, ll.lat))) return { text: "Outside the City of Winnipeg, which this map covers.", visible: "Outside Winnipeg" };
+  const h = await heightAt(ll.lng, ll.lat);
+  const asl = Math.round(h + BASE_M);
+  const rise = await floodAt(ll.lng, ll.lat);
+  const sl = await slopeAt(ll.lng, ll.lat);
+  if (rise === 0) return { text: `On the river, about ${asl} metres above sea level.`, visible: `River, ${asl} m` };
+  const river = rise == null ? "" : rise > 12 ? " Well above the reach of any river flood." :
+    ` The rivers would have to rise about ${rise < 1 ? "less than 1 metre" : Math.round(rise) + " metres"} to reach here.`;
+  const slope = sl.grade < 1 ? "" :
+    ` The ground slopes down toward the ${sl.down}${sl.grade >= 4 ? `, steeply, about ${Math.round(sl.grade)} percent` : ""}.`;
+  const text = short ? `${asl} metres.${river}${slope}` : `Ground height about ${asl} metres above sea level.${river}${slope}`;
+  return { text, visible: `${asl} m above sea level` };
+}
+// How far the rivers must rise to reach a spot (from flood.pmtiles), or null if unavailable.
+let _floodPM = null;
+const floodTiles = new Map();
+async function floodAt(lng, lat) {
+  try {
+    _floodPM ||= new pmtiles.PMTiles(FLOOD);
+    const [x, y] = worldPx(lng, lat);
+    const tx = Math.floor(x / DEM_T), ty = Math.floor(y / DEM_T), k = tx + "/" + ty;
+    if (!floodTiles.has(k)) floodTiles.set(k, (async () => {
+      const t = await _floodPM.getZxy(DEM_Z, tx, ty);
+      if (!t) return null;
+      const bmp = await createImageBitmap(new Blob([t.data], { type: "image/webp" }), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+      const c = document.createElement("canvas"); c.width = c.height = DEM_T;
+      const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(bmp, 0, 0);
+      return g.getImageData(0, 0, DEM_T, DEM_T).data;
+    })().catch(e => { floodTiles.delete(k); throw e; }));
+    const d = await floodTiles.get(k);
+    if (!d) return 50;
+    const i = ((Math.floor(y) - ty * DEM_T) * DEM_T + (Math.floor(x) - tx * DEM_T)) * 4;
+    return Math.round(((d[i] * 65536 + d[i + 1] * 256 + d[i + 2]) * 0.1 - 10000) * 10) / 10;
+  } catch (e) { return null; }
+}
+// Say something to screen readers. Clearing first makes a repeat get read again.
+const srStatus = document.getElementById("sr-status");
+let sayTimer = 0;
+function say(text) {
+  srStatus.textContent = "";
+  clearTimeout(sayTimer);
+  sayTimer = setTimeout(() => { srStatus.textContent = text; }, 60);
+}
+let describeSeq = 0;
+async function describe(ll, prefix = "", { visibleLabel = null, short = false } = {}) {
+  const seq = ++describeSeq;
+  try {
+    const w = await heightWords(ll, short);
+    if (seq !== describeSeq) return;       // a newer request superseded this one
+    if (visibleLabel != null) { readout.textContent = (visibleLabel ? visibleLabel + " · " : "") + w.visible; readout.classList.add("on"); }
+    say((prefix ? prefix + " " : "") + w.text);
+  } catch (e) {
+    console.warn("Height lookup failed:", e);
+    if (seq === describeSeq) say((prefix ? prefix + " " : "") + "The height here couldn't be loaded.");
+  }
+}
+
+// ---- Keyboard use of the map ------------------------------------------------------
+// MapLibre already pans with the arrow keys and zooms with + and -. While the
+// map has keyboard focus a crosshair marks the centre, and after each move the
+// height there is shown and read out.
+const canvas = map.getCanvas();
+canvas.setAttribute("aria-label", "Contour map of Winnipeg. Arrow keys pan, plus and minus zoom. " +
+  "After each move the height at the centre is read out.");
+canvas.setAttribute("aria-roledescription", "map");
+let kbdMap = false;
+canvas.addEventListener("keydown", () => { kbdMap = true; document.body.classList.add("kbd-map"); });
+canvas.addEventListener("focus", () => { if (canvas.matches(":focus-visible")) { kbdMap = true; document.body.classList.add("kbd-map"); } });
+canvas.addEventListener("blur", () => { kbdMap = false; document.body.classList.remove("kbd-map"); });
+canvas.addEventListener("pointerdown", () => { kbdMap = false; document.body.classList.remove("kbd-map"); });
+let moveTimer = 0, lastCentre = null;
+function describeCentre() {
+  const c = map.getCenter(), p = map.project(c);
+  // Zooming in place keeps the same spot: don't repeat it.
+  if (lastCentre) { const q = map.project(lastCentre); if (Math.hypot(q.x - p.x, q.y - p.y) < 2) return; }
+  lastCentre = c;
+  describe(c, "", { visibleLabel: "Centre", short: true });
+}
+map.on("moveend", () => {
+  if (!kbdMap || document.activeElement !== canvas) return;
+  clearTimeout(moveTimer);
+  moveTimer = setTimeout(describeCentre, 350);
+});
+canvas.addEventListener("focus", () => { lastCentre = null; if (kbdMap) describeCentre(); });
+
+// "Find my location" also says how high you are.
+geolocate.on("geolocate", p =>
+  describe({ lng: p.coords.longitude, lat: p.coords.latitude }, "You are here.", { visibleLabel: "You" }));
+
+// ---- Place search -------------------------------------------------------------
+// A static index built from City of Winnipeg addresses and neighbourhoods
+// (contours.py search-index): no geocoding service, no key, nothing sent anywhere.
+// index.json (~115 KB) loads when the search first opens; each search then reads
+// one ~50 KB shard with the house numbers and corners of the matching streets.
+const SEARCH = DATA_BASE + "search/";
+const searchBtn = document.getElementById("search-btn");
+const searchBox = document.getElementById("search-box");
+const searchInput = document.getElementById("search-input");
+const resultsEl = document.getElementById("search-results");
+let searchIndex = null, indexPromise = null, streetNorm = null, placeNorm = null;
+const shards = new Map();
+const ABBR = { street: "st", avenue: "ave", av: "ave", road: "rd", drive: "dr", boulevard: "blvd", crescent: "cres", court: "crt",
+  place: "pl", square: "sq", terrace: "ter", gardens: "gdns", trail: "trl", circle: "crcl", heights: "hts", parkway: "pkwy",
+  grove: "grv", gate: "gt", west: "w", east: "e", north: "n", south: "s", saint: "st", mount: "mt" };
+const norm = t => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/['’.]/g, "").replace(/[^a-z0-9]+/g, " ")
+  .trim().split(" ").filter(Boolean).map(w => ABBR[w] || w);
+function loadIndex() {
+  return indexPromise ||= fetch(SEARCH + "index.json").then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(ix => {
+    searchIndex = ix;
+    streetNorm = ix.streets.map(norm);
+    placeNorm = [];
+    for (let i = 0; i < ix.places.length; i += 3) placeNorm.push(norm(ix.places[i]));
+    return ix;
+  }).catch(e => { indexPromise = null; throw e; });
+}
+function shard(id) {
+  const k = id % searchIndex.shards;
+  if (!shards.has(k)) shards.set(k, fetch(SEARCH + k + ".json").then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .catch(e => { shards.delete(k); throw e; }));
+  return shards.get(k).then(s => s[id]);
+}
+const toLL = (x, y) => ({ lng: searchIndex.origin[0] + x / searchIndex.scale, lat: searchIndex.origin[1] + y / searchIndex.scale });
+// Score how well query words match a name's words (higher is better, 0 = no match).
+function score(q, n) {
+  if (!q.length) return 0;
+  let j = 0, s = 0;
+  for (const w of q) {
+    let k = j;
+    while (k < n.length && !n[k].startsWith(w)) k++;
+    if (k === n.length) { k = n.findIndex(x => x.startsWith(w)); if (k < 0) return 0; s -= 2; }   // out of order
+    s += n[k] === w ? 3 : 1; j = k + 1;
+  }
+  return s * 10 - (n.length - q.length);
+}
+function best(q, list, limit) {
+  const out = [];
+  for (let i = 0; i < list.length; i++) { const sc = score(q, list[i]); if (sc > 0) out.push([sc, i]); }
+  return out.sort((a, b) => b[0] - a[0] || list[a[1]].join(" ").length - list[b[1]].join(" ").length).slice(0, limit);
+}
+async function runSearch(text) {
+  await loadIndex();
+  const ix = searchIndex, results = [];
+  const corner = text.split(/\s*(?:\/|&|@|\band\b|\bat\b)\s*/i).filter(s => s.trim());
+  const addr = text.match(/^\s*(\d+[a-z]?)\b[\s,]+(.+)$/i);
+  if (corner.length === 2 && !addr) {
+    // A street corner: try the best few streets for each side.
+    const A = best(norm(corner[0]), streetNorm, 4), B = best(norm(corner[1]), streetNorm, 8);
+    for (const [, a] of A) {
+      const st = await shard(a);
+      for (let i = 0; i < (st?.c.length || 0); i += 3) {
+        const bi = B.findIndex(([, b]) => b === st.c[i]);
+        if (bi >= 0) results.push({ rank: bi, label: `${ix.streets[a]} and ${ix.streets[st.c[i]]}`, kind: "corner",
+                                    ll: toLL(st.c[i + 1], st.c[i + 2]), zoom: 17 });
+      }
+    }
+    results.sort((p, q) => p.rank - q.rank);
+  } else if (addr) {
+    // A street address: the number on the best matching streets.
+    const num = addr[1].toUpperCase(), n = parseInt(num, 10);
+    for (const [, id] of best(norm(addr[2]), streetNorm, 4)) {
+      const st = await shard(id);
+      if (!st) continue;
+      let hit = null, near = null, nd = Infinity;
+      for (let i = 0; i < st.a.length; i += 3) {
+        const v = st.a[i];
+        if (v.toUpperCase() === num) { hit = i; break; }
+        const d = Math.abs(parseInt(v, 10) - n) + ((parseInt(v, 10) - n) % 2 ? 1000 : 0);   // same side of the street first
+        if (d < nd) { nd = d; near = i; }
+      }
+      const i = hit ?? near;
+      if (i != null) results.push({ label: `${st.a[i]} ${ix.streets[id]}`, kind: hit != null ? "address" : `nearest to ${num}`,
+                                    ll: toLL(st.a[i + 1], st.a[i + 2]), zoom: 17 });
+    }
+  }
+  if (!results.length || (!addr && corner.length < 2)) {
+    // Places and whole streets.
+    const q = norm(text);
+    const P = best(q, placeNorm, 6).map(([sc, i]) => ({ sc: sc + 1, label: ix.places[i * 3], kind: "place",
+                                                       ll: toLL(ix.places[i * 3 + 1], ix.places[i * 3 + 2]), zoom: 16 }));
+    const S = best(q, streetNorm, 6).map(([sc, id]) => ({ sc, label: ix.streets[id], kind: "street", id, zoom: 15 }));
+    results.push(...[...P, ...S].sort((a, b) => b.sc - a.sc).slice(0, 6));
+  }
+  return results.slice(0, 6);
+}
+let found = [], active = -1, searchSeq = 0, searchTimer = 0;
+function openSearch(open) {
+  searchBox.hidden = !open;
+  searchBtn.setAttribute("aria-expanded", String(open));
+  if (open) { searchInput.focus(); loadIndex().catch(() => {}); }
+  else closeResults();
+}
+function closeResults() { resultsEl.hidden = true; searchInput.setAttribute("aria-expanded", "false"); searchInput.removeAttribute("aria-activedescendant"); active = -1; }
+function render() {
+  resultsEl.replaceChildren();
+  if (!found.length) {
+    const li = document.createElement("li"); li.className = "none"; li.textContent = "Nothing found";
+    li.setAttribute("role", "option"); li.setAttribute("aria-disabled", "true"); li.setAttribute("aria-selected", "false");
+    resultsEl.append(li);
+  }
+  found.forEach((r, i) => {
+    const li = document.createElement("li");
+    li.id = "sr-" + i; li.setAttribute("role", "option"); li.setAttribute("aria-selected", String(i === active));
+    li.append(r.label, " ");
+    const small = document.createElement("small"); small.textContent = r.kind; li.append(small);
+    li.addEventListener("pointerdown", e => e.preventDefault());       // keep focus in the box
+    li.addEventListener("click", () => choose(i));
+    resultsEl.append(li);
+  });
+  resultsEl.hidden = false;
+  searchInput.setAttribute("aria-expanded", "true");
+  if (active >= 0) searchInput.setAttribute("aria-activedescendant", "sr-" + active); else searchInput.removeAttribute("aria-activedescendant");
+}
+async function doSearch(announce) {
+  const text = searchInput.value.trim(), seq = ++searchSeq;
+  if (text.length < 2) { found = []; closeResults(); return; }
+  try {
+    const r = await runSearch(text);
+    if (seq !== searchSeq) return;
+    found = r; active = -1; render();
+    if (announce !== false) say(r.length ? `${r.length} result${r.length > 1 ? "s" : ""}. ${r[0].label}${r.length > 1 ? " is first. Use the down arrow to hear the others." : ". Press Enter to go there."}` : "Nothing found.");
+  } catch (e) {
+    console.warn("Search failed:", e);
+    if (seq === searchSeq) say("Search couldn't load. Check your connection and try again.");
+  }
+}
+let pin = null;
+async function choose(i) {
+  const r = found[i];
+  if (!r) return;
+  closeResults();
+  searchInput.value = r.label;
+  let ll = r.ll;
+  if (!ll) { const st = await shard(r.id); ll = toLL(st.m[0], st.m[1]); }
+  map.flyTo({ center: ll, zoom: Math.max(map.getZoom(), r.zoom), essential: false });
+  if (!pin) { const el = document.createElement("div"); el.className = "pin"; el.setAttribute("aria-hidden", "true"); pin = new maplibregl.Marker({ element: el }); }
+  pin.setLngLat(ll).addTo(map);
+  describe(ll, r.label + ".", { visibleLabel: r.label });
+}
+searchBtn.addEventListener("click", () => openSearch(searchBox.hidden));
+document.getElementById("skip-search").addEventListener("click", e => { e.preventDefault(); openSearch(true); });
+searchInput.addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => doSearch(true), 300); });
+searchInput.addEventListener("keydown", e => {
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    if (resultsEl.hidden && found.length) { render(); }
+    if (!found.length) return;
+    active = e.key === "ArrowDown" ? (active + 1) % found.length : (active <= 0 ? found.length - 1 : active - 1);
+    render();
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    clearTimeout(searchTimer);
+    if (active >= 0) choose(active);
+    else if (found.length && !resultsEl.hidden) choose(0);
+    else doSearch(true).then(() => found.length === 1 && choose(0));
+  } else if (e.key === "Escape") {
+    e.preventDefault(); e.stopPropagation();
+    if (!resultsEl.hidden) closeResults(); else { openSearch(false); searchBtn.focus(); }
+  }
+});
+// "/" jumps to the search from anywhere, like many sites.
+document.addEventListener("keydown", e => {
+  if (e.key === "/" && !e.metaKey && !e.ctrlKey && !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName)) { e.preventDefault(); openSearch(true); }
+});
+</script>
+</body>
+</html>
