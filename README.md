@@ -1,8 +1,10 @@
 # Winnipeg contours, every half metre
 
+**Live map: https://getun.stuckin.to/winnipeg-contours/**
+
 A free, static, zoomable **half-metre contour map of the City of Winnipeg**, built
 entirely from open data. No accounts and no server: one `index.html` plus PMTiles files.
-It's the Winnipeg sibling of [Toronto contours](https://github.com/Freems88/toronto-contours).
+It's the Winnipeg sibling of [Toronto contours](https://getun.stuckin.to/contours/).
 
 - **Contours:** 0.5 m lines (from zoom 14), 1 m lines (from zoom 12), bold labelled 5 m lines
 - **Hillshade:** 2 m multidirectional shading, exaggerated 6×, because Winnipeg is flat
