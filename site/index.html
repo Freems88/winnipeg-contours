@@ -241,7 +241,15 @@ const geolocate = new maplibregl.GeolocateControl({ trackUserLocation: false });
 map.addControl(geolocate, "top-right");
 map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
 
-const BROWN = "#8a3b12";
+const BROWN = "#8a3b12", HILITE = "#e4572e";
+// Lines at the hovered height light up through feature state (their id is their
+// height). Changing a filter instead would rebuild every tile on each change.
+const hi = (on, off) => ["case", ["boolean", ["feature-state", "hi"], false], on, off];
+const LINE_OPACITY = {
+  c05: ["interpolate", ["linear"], ["zoom"], 13.5, hi(0.9, 0), 14.2, hi(0.9, 0.5)],
+  c1: ["interpolate", ["linear"], ["zoom"], 11.5, hi(0.9, 0), 12.2, hi(0.9, 0.75)],
+  c5: 0.9,
+};
 const params = new URLSearchParams(location.search);
 let ready = false;   // don't rewrite the URL until the starting state is applied
 const LINE_LAYERS = ["c05", "c1", "c5"];
@@ -265,8 +273,8 @@ map.on("load", async () => {
   const firstSymbol = map.getStyle().layers.find(l => l.type === "symbol")?.id;
 
   map.addSource("contours", ZXY
-    ? { type: "vector", tiles: [DATA_BASE + "contours/{z}/{x}/{y}.pbf"], minzoom: 10, maxzoom: 16 }
-    : { type: "vector", url: "pmtiles://" + CONTOURS });
+    ? { type: "vector", promoteId: "elev", tiles: [DATA_BASE + "contours/{z}/{x}/{y}.pbf"], minzoom: 10, maxzoom: 16 }
+    : { type: "vector", promoteId: "elev", url: "pmtiles://" + CONTOURS });
 
   // Hillshade (only if the file exists)
   try {
@@ -279,24 +287,21 @@ map.on("load", async () => {
     showLayerRow("hs-wrap");
   } catch (e) { console.info("No hillshade layer:", e.message); }
 
-  const w = (a, b, c) => ["interpolate", ["exponential", 1.6], ["zoom"], 12, a, 15, b, 18, c];
+  const w = (a, b, c) => ["interpolate", ["exponential", 1.6], ["zoom"], 12, hi(1.5, a), 15, hi(2.5, b), 18, hi(4, c)];
   map.addLayer({ id: "c05", type: "line", source: "contours", "source-layer": "contours", minzoom: 13.5,
     filter: ["==", ["get", "is_1m"], 0],
     layout: { "line-join": "round", "line-cap": "round" },
-    paint: { "line-color": BROWN, "line-width": w(0.3, 0.45, 1),
-             "line-opacity": ["interpolate", ["linear"], ["zoom"], 13.5, 0, 14.2, 0.5] } }, firstSymbol);
+    paint: { "line-color": hi(HILITE, BROWN), "line-width": w(0.3, 0.45, 1),
+             "line-opacity": LINE_OPACITY.c05 } }, firstSymbol);
   map.addLayer({ id: "c1", type: "line", source: "contours", "source-layer": "contours", minzoom: 11.5,
     filter: ["all", ["==", ["get", "is_1m"], 1], ["==", ["get", "is_5m"], 0]],
     layout: { "line-join": "round", "line-cap": "round" },
-    paint: { "line-color": BROWN, "line-width": w(0.5, 0.8, 1.5),
-             "line-opacity": ["interpolate", ["linear"], ["zoom"], 11.5, 0, 12.2, 0.75] } }, firstSymbol);
+    paint: { "line-color": hi(HILITE, BROWN), "line-width": w(0.5, 0.8, 1.5),
+             "line-opacity": LINE_OPACITY.c1 } }, firstSymbol);
   map.addLayer({ id: "c5", type: "line", source: "contours", "source-layer": "contours",
     filter: ["==", ["get", "is_5m"], 1],
     layout: { "line-join": "round", "line-cap": "round" },
-    paint: { "line-color": "#6b2a0a", "line-width": w(0.9, 1.5, 2.6), "line-opacity": 0.9 } }, firstSymbol);
-  map.addLayer({ id: "c-hi", type: "line", source: "contours", "source-layer": "contours",
-    filter: ["==", ["get", "elev"], -9999],
-    paint: { "line-color": "#e4572e", "line-width": w(1.5, 2.5, 4), "line-opacity": 0.9 } });
+    paint: { "line-color": hi(HILITE, "#6b2a0a"), "line-width": w(0.9, 1.5, 2.6), "line-opacity": LINE_OPACITY.c5 } }, firstSymbol);
   map.addLayer({ id: "c5-label", type: "symbol", source: "contours", "source-layer": "contours", minzoom: 12,
     filter: ["==", ["get", "is_5m"], 1],
     layout: { "symbol-placement": "line", "symbol-spacing": 320, "text-field": ["concat", ["to-string", ["get", "elev"]], " m"],
@@ -327,11 +332,11 @@ map.on("load", async () => {
     const bw = ["interpolate", ["exponential", 1.5], ["zoom"], 11, 1.6, 14, 3.2, 17, 7];
     map.addLayer({ id: "bike-casing", type: "line", source: "bike", "source-layer": "bike",
       layout: { visibility: "none", "line-join": "round", "line-cap": "round" },
-      paint: { "line-color": "#fff", "line-width": ["interpolate", ["exponential", 1.5], ["zoom"], 11, 3.6, 14, 5.4, 17, 9.5], "line-opacity": 0.95 } }, "c-hi");
+      paint: { "line-color": "#fff", "line-width": ["interpolate", ["exponential", 1.5], ["zoom"], 11, 3.6, 14, 5.4, 17, 9.5], "line-opacity": 0.95 } }, "c5-label");
     map.addLayer({ id: "bike", type: "line", source: "bike", "source-layer": "bike",
       layout: { visibility: "none", "line-join": "round", "line-cap": "round" },
       paint: { "line-width": bw, "line-color": ["step", ["get", "grade"],
-        "#1a9850", 2, "#91cf60", 4, "#f2c94c", 6, "#f2994a", 9, "#c0392b"] } }, "c-hi");
+        "#1a9850", 2, "#91cf60", 4, "#f2c94c", 6, "#f2994a", 9, "#c0392b"] } }, "c5-label");
     showLayerRow("bike-wrap");
     if (params.get("bike") === "1") { document.getElementById("bike").checked = true; setBike(true); }
   } catch (e) { console.info("No bike layer:", e.message); }
@@ -356,9 +361,9 @@ function setBike(on) {
   for (const id of ["bike", "bike-casing"]) map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
   document.getElementById("legend").hidden = !on;
   // Let the routes lead: fade contours while the bike layer is on.
-  map.setPaintProperty("c5", "line-opacity", on ? 0.45 : 0.9);
-  map.setPaintProperty("c1", "line-opacity", on ? 0.35 : ["interpolate", ["linear"], ["zoom"], 11.5, 0, 12.2, 0.75]);
-  map.setPaintProperty("c05", "line-opacity", on ? 0.25 : ["interpolate", ["linear"], ["zoom"], 13.5, 0, 14.2, 0.5]);
+  map.setPaintProperty("c5", "line-opacity", on ? hi(0.9, 0.45) : LINE_OPACITY.c5);
+  map.setPaintProperty("c1", "line-opacity", on ? hi(0.9, 0.35) : LINE_OPACITY.c1);
+  map.setPaintProperty("c05", "line-opacity", on ? hi(0.9, 0.25) : LINE_OPACITY.c05);
 }
 document.getElementById("bike").addEventListener("change", e => { setBike(e.target.checked); layersChanged(); });
 
@@ -507,25 +512,34 @@ function bikeAt(point, radius) {
   const r = Math.min(radius, 14);
   return map.queryRenderedFeatures([[point.x - r, point.y - r], [point.x + r, point.y + r]], { layers: ["bike"] })[0] || null;
 }
+// Light up every contour at one height; null for none.
+let lit = null;
+function highlight(elev) {
+  if (elev === lit || !map.getSource("contours")) return;
+  const at = id => ({ source: "contours", sourceLayer: "contours", id });
+  if (lit !== null) map.removeFeatureState(at(lit), "hi");
+  if (elev !== null) map.setFeatureState(at(elev), { hi: true });
+  lit = elev;
+}
 function show(e, radius) {
   const b = bikeAt(e.point, radius);
   if (b) {
     const p = b.properties;
     readout.textContent = `${p.name || "Bike route"}: ${p.grade.toFixed(1)}% avg, max ${p.max_grade.toFixed(0)}%` + (p.bridge ? " (bridge)" : "");
     readout.classList.add("on");
-    map.setFilter("c-hi", ["==", ["get", "elev"], -9999]);
+    highlight(null);
     return;
   }
   const f = nearest(e.point, radius);
-  if (!f) { readout.classList.remove("on"); map.setFilter("c-hi", ["==", ["get", "elev"], -9999]); return; }
+  if (!f) { readout.classList.remove("on"); highlight(null); return; }
   const z = f.properties.elev;
   readout.textContent = `Nearest contour: ${z} m above sea level`;
   readout.classList.add("on");
-  map.setFilter("c-hi", ["==", ["get", "elev"], z]);
+  highlight(z);
 }
 let raf = 0;
 map.on("mousemove", e => { if (e.originalEvent.pointerType === "touch") return; cancelAnimationFrame(raf); raf = requestAnimationFrame(() => show(e, 30)); });
-map.on("mouseout", () => { readout.classList.remove("on"); map.getLayer("c-hi") && map.setFilter("c-hi", ["==", ["get", "elev"], -9999]); });
+map.on("mouseout", () => { readout.classList.remove("on"); highlight(null); });
 // A tap or click also tells screen readers what the readout says.
 map.on("click", e => { show(e, 44); if (readout.classList.contains("on")) say(readout.textContent.replace(/ m\b/g, " metres")); });
 
